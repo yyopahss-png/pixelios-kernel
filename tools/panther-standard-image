@@ -13,7 +13,7 @@ WLANFW=${WLANFW:-$FW_DIR/fw_bcmdhd.bin}
 WLAN_NVRAM=${WLAN_NVRAM:-$FW_DIR/bcmdhd.cal}
 WLAN_CLM=${WLAN_CLM:-$FW_DIR/bcmdhd_clm.blob}
 ARGS_FILE=$REPO/device/google/panther/standard/boot-args.txt
-DVFS="MIF:3172000,G3DL2:470000,G3D:400000,CPUCL0:1197000,CPUCL1:1836000,CPUCL2:2048000"
+DVFS="MIF:3172000,G3DL2:470000,G3D:400000,CPUCL1:1836000,CPUCL2:2048000"
 out="" wdt="" extra="" wifi=1 usb_gadget=1 overlay="" kernel="" envadd="" panel_log=0 allow_no_product=0
 fail() { echo "RESULT: FAIL panther-standard-image: $*"; exit 1; }
 while [ $# -gt 0 ]; do case "$1" in

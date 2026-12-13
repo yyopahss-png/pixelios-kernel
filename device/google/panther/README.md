@@ -26,7 +26,7 @@ sudo pacman -S --needed \
   aarch64-linux-gnu-gcc aarch64-linux-gnu-binutils android-tools \
   git curl wget xz tar gzip cpio rsync perl python python-lz4 \
   m4 autoconf automake gawk flex bison patch make clang lld \
-  cmake fuse3 qemu-system-aarch64 fakeroot unzip dpkg apt
+  cmake fuse3 qemu-system-aarch64 fakeroot unzip
 ```
 - Install **`hfsprogs`** from AUR (provides `mkfs.hfsplus` and `fsck.hfsplus`), e.g.:
   ```bash
@@ -109,12 +109,15 @@ Output: `~/pixelios-artifacts/out/panther-userdata.img` and `.sha256`.
 - **Required only if building WITHOUT `--no-wifi`:**
   - `device/google/panther/hardware/firmware/fw_bcmdhd.bin` (and matching `bcmdhd.cal` / `bcmdhd_clm.blob`, plus `.env` Wi-Fi credentials)
 
-Example using `adb` while Android is booted (with root/debug access or extracted from `vendor.img`):
+Example using `adb` while Android is booted (run from inside `pixelios-kernel`, or extract from `vendor.img`):
 ```bash
+cd /path/to/pixelios-kernel
 mkdir -p device/google/panther/hardware/firmware
 adb pull /vendor/firmware/mali_csffw-legacy-r56p0.bin device/google/panther/hardware/firmware/
-# Optional (for Wi-Fi builds):
+# Optional (for Wi-Fi builds, packed via tools/pack_wlanfw.py):
 adb pull /vendor/firmware/fw_bcmdhd.bin device/google/panther/hardware/firmware/
+adb pull /vendor/firmware/bcmdhd.cal device/google/panther/hardware/firmware/
+adb pull /vendor/firmware/bcmdhd_clm.blob device/google/panther/hardware/firmware/
 ```
 
 ---

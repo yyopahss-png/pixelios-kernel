@@ -160,12 +160,13 @@ def product_overrides(props, config, board='bluejay'):
     # cheetah 2026-11-28 (Safari black page test): env PIXOS_ADT_GAMUT=sRGB|P3 replaces the D22AP artwork-display-gamut ('P3'). [guess] MobileGestalt derives
     # HasExtendedColorDisplay from it, which makes WebKit and CA pick 10-bit 'w30r'/'b3a8' IOSurfaces (WebKit PlatformScreenIOS.mm screenSupportsExtendedColor);
     # the WebKit GPU process leaves those tiles empty on this port. Unset = the D22AP value, unchanged.
-    gamut = os.environ.get('PIXOS_ADT_GAMUT') or ('sRGB' if board == 'cheetah' else None)   # cheetah standard since 2026-11-28 (Safari shows pages, run g1)
+    is_gs201 = boards._DEVICES[board][2]['soc'] == 'google/gs201'
+    gamut = os.environ.get('PIXOS_ADT_GAMUT') or ('sRGB' if is_gs201 else None)   # gs201 standard since 2026-11-28 (Safari shows pages, run g1)
     if gamut:
         if gamut not in ('sRGB', 'P3'):
             raise SystemExit(f'PIXOS_ADT_GAMUT={gamut!r}: sRGB or P3 only')
         out = [(k, v) for k, v in out if k != 'artwork-display-gamut'] + [('artwork-display-gamut', cstr(gamut))]
-        print(f'ADT GAP: /product artwork-display-gamut set to {gamut} (cheetah default sRGB, PIXOS_ADT_GAMUT overrides; D22AP says P3) [mkadt]', file=sys.stderr)
+        print(f'ADT GAP: /product artwork-display-gamut set to {gamut} (gs201 default sRGB, PIXOS_ADT_GAMUT overrides; D22AP says P3) [mkadt]', file=sys.stderr)
     return out
 
 
@@ -200,7 +201,7 @@ def add_backlight_node(root, board='sweet', qemu=False, path=D22AP_ADT):
     IODeviceTree:/backlight -> none"). The node is the D22AP one (research/ipsw-x/d22ap.adt: DBVMin/DBVMax, max-nit-value, calibration
     tables), without its function-* properties (iBoot/kernel function references to hardware this phone does not have). cheetah only;
     added after build() like add_wdt_node (phandle = the tree's largest + 1, appended last)."""
-    if qemu or board != 'cheetah' or not os.path.exists(path):
+    if qemu or boards._DEVICES[board][2]['soc'] != 'google/gs201' or not os.path.exists(path):
         return None
     src, _ = adt.parse(open(path, 'rb').read())
     bl = [c for c in src.children if dict((k, v) for k, f, v in c.props).get('name') == b'backlight\0']

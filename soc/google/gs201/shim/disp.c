@@ -92,10 +92,10 @@ int try_write32(uintptr_t address, uint32_t value);
 #define WIN_EN_F		(1 << 0)
 
 /* The framebuffer the bootloader's DPP0 read channel still points at
- * (DPP0 + RCD_BASEADDR_P0, read as 0xFAC00000 on hardware 2026-11-01). Writing
+ * (DPP0 + RCD_BASEADDR_P0, read as 0xFAC00000 on cheetah 2026-11-01). Writing
  * it is safe: it is System RAM in the low bank that neither XNU's window
  * (board.json xnu_ram, 0x880000000+) nor the shim image covers. */
-#define FB_ADDR			0xFAC00000UL
+#define FB_ADDR			((unsigned long)FB_BASE)
 
 /* Surveyed blocks. Index order is the print order; no pointer table, so the
  * object keeps zero ABS64 relocations (build.sh rejects them). */

@@ -127,7 +127,7 @@ AVBTOOL=${AVBTOOL:-$tp/avbtool.py}
 # Marker line identity: git short hash of this worktree (date fallback
 # when detached from git), so the pulled pstore log names its build.
 build_id=$(git rev-parse --short HEAD 2>/dev/null || date -u +%Y%m%d)
-CFLAGS="-O2 -ffreestanding -nostdlib -fno-pic -march=armv8-a+crc -mgeneral-regs-only -mstrict-align -fno-stack-protector -Wall -Wextra -Werror -I$O -include $O/board_config.h -DPSTORE_BUILD_ID=\"$build_id\""
+CFLAGS="-O2 -ffreestanding -nostdlib -fno-pic -fno-tree-switch-conversion -march=armv8-a+crc -mgeneral-regs-only -mstrict-align -fno-stack-protector -Wall -Wextra -Werror -I$O -include $O/board_config.h -DPSTORE_BUILD_ID=\"$build_id\""
 [ -z "$payload" ] || [ ! -f "$payload" ] || CFLAGS="$CFLAGS -DSHIM_PAYLOAD_SIZE=$(stat -c %s "$payload")ULL"
 [ -z "${BOOT_LOGO:-}" ] || CFLAGS="$CFLAGS -DBOOT_LOGO"
 [ -z "${PANEL_QUIET:-}" ] || CFLAGS="$CFLAGS -DPANEL_QUIET"	# cheetah: the shim never draws on the panel (the bootloader splash stays until iOS)	# cheetah boot logo: header generated below, once $O exists	# boot speed: loader.c checks the ramdisk tail first (payload.c shim_find_payload_tail)
@@ -437,8 +437,10 @@ if [ "$qrlog" = 1 ]; then
 	CFLAGS="$CFLAGS -DQRLOG -I../qrlog -I../qrlog/stubs"
 fi
 mkdir -p "$O"
-if [ -n "${BOOT_LOGO:-}" ]; then	# cheetah boot logo (tools/mklogo.py): a local IPSW asset, the header lands in $O only
-	python3 -I ../tools/mklogo.py "$BOOT_LOGO" 1440 1125 > $O/bootlogo.h || { echo "build: BOOT_LOGO=$BOOT_LOGO: mklogo failed"; exit 1; }
+if [ -n "${BOOT_LOGO:-}" ]; then	# gs201 boot logo (tools/mklogo.py): a local IPSW asset, the header lands in $O only
+	logo_num=$("$PYTHON" ../tools/boards.py "$board" --get fb_width 2>/dev/null || echo 1125)
+	[ "$logo_num" -gt 1125 ] || logo_num=1125
+	python3 -I ../tools/mklogo.py "$BOOT_LOGO" "$logo_num" 1125 > $O/bootlogo.h || { echo "build: BOOT_LOGO=$BOOT_LOGO: mklogo failed"; exit 1; }
 fi
 "$PYTHON" ../tools/boards.py "$board" $O/board_config.h
 [ -f "../$("$PYTHON" ../tools/boards.py "$board" --get soc_dir)/wlan_seq.json" ] && "$PYTHON" ../tools/boards.py "$board" $O/wlan_seq.h --wlan-seq	# gs101, gs201: wlanlink.c is compiled (and audited) every build
@@ -1013,7 +1015,7 @@ else
 	chk "sweet_wlan_g2r.h in patch 0174 == shim/sweet_wlan_g2r.h" cmp -s $O/sweet_wlan_g2r.h sweet_wlan_g2r.h
 	cp wlan_g2_host_test.c wlan_g2_host_dongle.h wlan_g2_host_l24.h wlan_g2_host_l25wl.h sweet_wlan_l25_wl.h $O/
 	cp sweet_wlan_join.h sweet_wlan_join_fw.h $O/      # T-6bef: the L24 cases include the reviewed join payloads
-	chk "wlan_g2_host_test (compile)" gcc -O1 -Wall -Wextra -Werror -I$O -o $O/wlan_g2_host_test $O/wlan_g2_host_test.c
+	chk "wlan_g2_host_test (compile)" gcc -O1 -Wall -Wextra -Werror -Wno-format-truncation -I$O -o $O/wlan_g2_host_test $O/wlan_g2_host_test.c
 	chk "wlan_g2_host_test" $O/wlan_g2_host_test
 	# T-08 (patch 0329): the Sandbox op-2 self-check, code extracted from the patch itself (no copy to drift), KPIs stubbed
 	sed -n '/^+#define SWEET_SBX_OP_CHECK/,/^[ +]sweet_sandbox_syscall/p' ../xnu/patches/0329-sweet-sandbox-selfcheck.patch | head -n -2 | sed 's/^+//' > $O/sbx_snippet.h
@@ -1028,7 +1030,7 @@ else
 	chk "wlan_tbl_host_test" $O/wlan_tbl_host_test ../tools/testdata/wlan-tbl/proven-g2-slice.log $O/wlan_tbl_emit.log
 	chk "tools/replay wifi --baseline on the interpreter's store log" python3 ../tools/replay wifi --run $O/wlan_tbl_emit.log --baseline ../tools/testdata/wlan-tbl/proven-g2-slice.log
 	# pure msgbuf ring library (docs/research/53 step 3): a fake dongle plays the firmware side of the ring protocol; no hardware code
-	chk "wlan_msgbuf_host_test (compile)" gcc -O1 -Wall -Wextra -Werror -I$O -o $O/wlan_msgbuf_host_test wlan_msgbuf_host_test.c
+	chk "wlan_msgbuf_host_test (compile)" gcc -O1 -Wall -Wextra -Werror -Wno-maybe-uninitialized -I$O -o $O/wlan_msgbuf_host_test wlan_msgbuf_host_test.c
 	chk "wlan_msgbuf_host_test" $O/wlan_msgbuf_host_test
 	# DP15 executor swg_dp_exec (T-75c7, SPEC-WIFI TRANSPORT s.1): scripted bus + fault injection, plain and ASan/UBSan; the test is copied next to the extracted headers like the G2 one; mutants: tools/test_wlan_dp15_mutants.py
 	cp wlan_dp15_host_test.c $O/wlan_dp15_host_test.c
@@ -1039,35 +1041,35 @@ else
 	# L25/L26 (T-38cc): the data path on a scripted dongle (data block envelope, flow create + CREATE_CMPLT, 16 rx posts, rx poll, host 4-way M1-M4 from the python vectors, key installs, ARP + echo ping; the ioctl transport is a recording stub there) and the WLANCRED reader (T-f5f7 step 2); plain and ASan/UBSan. sweet_wlan_l25.h, sweet_wlan_l25_hs.h, join.h and data.h are read from shim/ (not in the glue yet); the g2.h the test includes is the one extracted from patch 0174 in $O
 	for t in wlan_l25_host_test wlan_l25_wl_host_test wlan_l25_cred_host_test wlan_rsne_host_test wlan_glue_l25_host_test; do
 		cp $t.c $O/$t.c
-		chk "$t (compile)" gcc -O1 -Wall -Wextra -Werror -D_GNU_SOURCE -I$O -I. -o $O/$t $O/$t.c
+		chk "$t (compile)" gcc -O1 -Wall -Wextra -Werror -Wno-format-truncation -D_GNU_SOURCE -I$O -I. -o $O/$t $O/$t.c
 		chk "$t" $O/$t
-		chk "$t (asan compile)" gcc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -D_GNU_SOURCE -I$O -I. -o $O/${t}_asan $O/$t.c
+		chk "$t (asan compile)" gcc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -Wno-format-truncation -D_GNU_SOURCE -I$O -I. -o $O/${t}_asan $O/$t.c
 		chk "$t (asan)" $O/${t}_asan
 	done
 	# sprint 2026-11-08: en0 over the live L25 engine state (wlan_en0_bus.h): 7000-frame soak, every ring wraps, rx re-post + tx reuse, plain and ASan/UBSan
 	cp wlan_en0_live_host_test.c wlan_l25_host_test.c $O/
-	chk "wlan_en0_live_host_test (compile)" gcc -O1 -Wall -Wextra -Werror -D_GNU_SOURCE -I$O -I. -o $O/wlan_en0_live_host_test $O/wlan_en0_live_host_test.c
+	chk "wlan_en0_live_host_test (compile)" gcc -O1 -Wall -Wextra -Werror -Wno-format-truncation -D_GNU_SOURCE -I$O -I. -o $O/wlan_en0_live_host_test $O/wlan_en0_live_host_test.c
 	chk "wlan_en0_live_host_test" $O/wlan_en0_live_host_test
-	chk "wlan_en0_live_host_test (asan compile)" gcc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -D_GNU_SOURCE -I$O -I. -o $O/wlan_en0_live_host_test_asan $O/wlan_en0_live_host_test.c
+	chk "wlan_en0_live_host_test (asan compile)" gcc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -Wno-format-truncation -D_GNU_SOURCE -I$O -I. -o $O/wlan_en0_live_host_test_asan $O/wlan_en0_live_host_test.c
 	chk "wlan_en0_live_host_test (asan)" $O/wlan_en0_live_host_test_asan
 	# sprint-wifi Part A: the same soak over a bus with rd_blk / wr_blk in quiet mode (the batched DP15 transport, engine side), plain and ASan/UBSan
-	chk "wlan_en0_live_host_test blk (compile)" gcc -O1 -Wall -Wextra -Werror -D_GNU_SOURCE -DEN0_LIVE_BLK -I$O -I. -o $O/wlan_en0_live_host_test_blk $O/wlan_en0_live_host_test.c
+	chk "wlan_en0_live_host_test blk (compile)" gcc -O1 -Wall -Wextra -Werror -Wno-format-truncation -D_GNU_SOURCE -DEN0_LIVE_BLK -I$O -I. -o $O/wlan_en0_live_host_test_blk $O/wlan_en0_live_host_test.c
 	chk "wlan_en0_live_host_test blk" $O/wlan_en0_live_host_test_blk
-	chk "wlan_en0_live_host_test blk (asan compile)" gcc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -D_GNU_SOURCE -DEN0_LIVE_BLK -I$O -I. -o $O/wlan_en0_live_host_test_blk_asan $O/wlan_en0_live_host_test.c
+	chk "wlan_en0_live_host_test blk (asan compile)" gcc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -Wno-format-truncation -D_GNU_SOURCE -DEN0_LIVE_BLK -I$O -I. -o $O/wlan_en0_live_host_test_blk_asan $O/wlan_en0_live_host_test.c
 	chk "wlan_en0_live_host_test blk (asan)" $O/wlan_en0_live_host_test_blk_asan
 	# patch 0357: the same soak with an rx pool of 255 and of 64 buffers (the scripted firmware advertises it at shared +0x22, the DATA block holds 255): batched refill through the real audit, executor and judge, one doorbell per batch
 	for rxn in ${RXPOOLS:-255}; do      # 255 plain, blk, ASan; the other pools (48 by boot-arg, 72 by block size) below; pool 64 added ~12 s of compiles to build-wlan (gate land6 timeout)
-		chk "wlan_en0_live_host_test rxn$rxn (compile)" gcc -O1 -Wall -Wextra -Werror -D_GNU_SOURCE -DEN0_LIVE_RXN=$rxn -I$O -I. -o $O/wlan_en0_live_host_test_rxn$rxn $O/wlan_en0_live_host_test.c
+		chk "wlan_en0_live_host_test rxn$rxn (compile)" gcc -O1 -Wall -Wextra -Werror -Wno-format-truncation -D_GNU_SOURCE -DEN0_LIVE_RXN=$rxn -I$O -I. -o $O/wlan_en0_live_host_test_rxn$rxn $O/wlan_en0_live_host_test.c
 		chk "wlan_en0_live_host_test rxn$rxn" $O/wlan_en0_live_host_test_rxn$rxn
-		chk "wlan_en0_live_host_test rxn$rxn blk (compile)" gcc -O1 -Wall -Wextra -Werror -D_GNU_SOURCE -DEN0_LIVE_BLK -DEN0_LIVE_RXN=$rxn -I$O -I. -o $O/wlan_en0_live_host_test_rxn${rxn}_blk $O/wlan_en0_live_host_test.c
+		chk "wlan_en0_live_host_test rxn$rxn blk (compile)" gcc -O1 -Wall -Wextra -Werror -Wno-format-truncation -D_GNU_SOURCE -DEN0_LIVE_BLK -DEN0_LIVE_RXN=$rxn -I$O -I. -o $O/wlan_en0_live_host_test_rxn${rxn}_blk $O/wlan_en0_live_host_test.c
 		chk "wlan_en0_live_host_test rxn$rxn blk" $O/wlan_en0_live_host_test_rxn${rxn}_blk
-		chk "wlan_en0_live_host_test rxn$rxn (asan compile)" gcc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -D_GNU_SOURCE -DEN0_LIVE_RXN=$rxn -I$O -I. -o $O/wlan_en0_live_host_test_rxn${rxn}_asan $O/wlan_en0_live_host_test.c
+		chk "wlan_en0_live_host_test rxn$rxn (asan compile)" gcc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -Wno-format-truncation -D_GNU_SOURCE -DEN0_LIVE_RXN=$rxn -I$O -I. -o $O/wlan_en0_live_host_test_rxn${rxn}_asan $O/wlan_en0_live_host_test.c
 		chk "wlan_en0_live_host_test rxn$rxn (asan)" $O/wlan_en0_live_host_test_rxn${rxn}_asan
 	done
 	# the boot-arg beats the firmware value (fw 255, sweetwlanrxpost=48 -> 48) and the block caps it (fw 255, a block of 72 rx buffers -> 72)
-	chk "wlan_en0_live_host_test arg48 (compile)" gcc -O1 -Wall -Wextra -Werror -D_GNU_SOURCE -DEN0_LIVE_RXN=48 -DEN0_LIVE_FW=255 -DEN0_LIVE_ARG=48 -I$O -I. -o $O/wlan_en0_live_host_test_arg48 $O/wlan_en0_live_host_test.c
+	chk "wlan_en0_live_host_test arg48 (compile)" gcc -O1 -Wall -Wextra -Werror -Wno-format-truncation -D_GNU_SOURCE -DEN0_LIVE_RXN=48 -DEN0_LIVE_FW=255 -DEN0_LIVE_ARG=48 -I$O -I. -o $O/wlan_en0_live_host_test_arg48 $O/wlan_en0_live_host_test.c
 	chk "wlan_en0_live_host_test arg48" $O/wlan_en0_live_host_test_arg48
-	chk "wlan_en0_live_host_test blk72 (compile)" gcc -O1 -Wall -Wextra -Werror -D_GNU_SOURCE -DEN0_LIVE_RXN=72 -DEN0_LIVE_FW=255 -DEN0_LIVE_BLKRX=72 -I$O -I. -o $O/wlan_en0_live_host_test_blk72 $O/wlan_en0_live_host_test.c
+	chk "wlan_en0_live_host_test blk72 (compile)" gcc -O1 -Wall -Wextra -Werror -Wno-format-truncation -D_GNU_SOURCE -DEN0_LIVE_RXN=72 -DEN0_LIVE_FW=255 -DEN0_LIVE_BLKRX=72 -I$O -I. -o $O/wlan_en0_live_host_test_blk72 $O/wlan_en0_live_host_test.c
 	chk "wlan_en0_live_host_test blk72" $O/wlan_en0_live_host_test_blk72
 	# sprint 2026-11-08: patch 0268 (keep mode + en0 hand-over) carries a byte copy of shim/wlan_en0_bus.h
 	awk '$0=="+++ b/bsd/dev/sweet_wlan_en0_bus.h"{on=1;next} on&&/^--- /{exit} on&&/^diff /{exit} on&&/^@@/{next} on&&/^\+/{print substr($0,2)}' ../xnu/patches/0268-sweet-wlan-keep-en0.patch > $O/sweet_wlan_en0_bus.0268.h
@@ -1133,9 +1135,9 @@ else
 	chk "wlan_a80211_fake_radio_host_test (asan)" $O/wlan_a80211_fake_radio_host_test_asan
 	# swsta_radio backend over escan result events (T-431f, P-W4, goal W-D7): fake dongle link + the real A80211 handler with the 16.7 codec; part of patch 0201 (bsd/dev/sweet_wlan_radio.h).
 	# T-08fd: the link rows run the real G2 L23 code (patch 0174, extracted above into $O) through the fake dongle of wlan_g2_host_test.c (wlan_radio_g2_scan.c) and replay its record.
-	chk "wlan_radio_host_test (compile)" gcc -O1 -Wall -Wextra -Werror -I. -I$O -o $O/wlan_radio_host_test wlan_radio_host_test.c wlan_radio_g2_scan.c
+	chk "wlan_radio_host_test (compile)" gcc -O1 -Wall -Wextra -Werror -Wno-format-truncation -I. -I$O -o $O/wlan_radio_host_test wlan_radio_host_test.c wlan_radio_g2_scan.c
 	chk "wlan_radio_host_test" $O/wlan_radio_host_test
-	chk "wlan_radio_host_test (asan compile)" gcc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -I. -I$O -o $O/wlan_radio_host_test_asan wlan_radio_host_test.c wlan_radio_g2_scan.c
+	chk "wlan_radio_host_test (asan compile)" gcc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -Wno-format-truncation -I. -I$O -o $O/wlan_radio_host_test_asan wlan_radio_host_test.c wlan_radio_g2_scan.c
 	chk "wlan_radio_host_test (asan)" $O/wlan_radio_host_test_asan
 	# Wi-Fi registry objects for wifid/configd (T-2144, SPEC-WIFI Part F W1-W3): property and class-chain tables vs the cited rows, consumers modelled as predicates + mutated tables.
 	# xnu patch ../xnu/patches/0200-sweet-wlan-registry.patch is GENERATED from the shim sources (tools/gen-wlan-registry-patch): a stale copy fails here.

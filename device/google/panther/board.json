@@ -1,0 +1,122 @@
+{
+  "name": "Pixel 7",
+  "codename": "panther",
+  "soc": "google/gs201",
+  "status": "porting: hardware probes measured 2026-12-13 (Android 17 CP4A.261205.008.B2): panel console live at 0xfac00000 (1080x2400), FDT memory/reserved & DISP_PROBE & USB CDC-ACM verified",
+  "dram_banks": [
+    [
+      "0x80000000",
+      "0x80000000"
+    ],
+    [
+      "0x880000000",
+      "0x80000000"
+    ],
+    [
+      "0x900000000",
+      "0x80000000"
+    ],
+    [
+      "0x980000000",
+      "0x80000000"
+    ]
+  ],
+  "fb_base": "0xfac00000",
+  "fb_size": "0x9e3400",
+  "fb_width": 1080,
+  "fb_height": 2400,
+  "fb_stride": 4320,
+  "usb_dma_range": [
+    "0xf8800000",
+    "0x1000000"
+  ],
+  "pstore_base": "0xfd3ff000",
+  "pstore_size": "0x400000",
+  "pstore_console_size": "0x200000",
+  "notes": {
+    "status": "Hardware probe measured 2026-12-13 (bootloader cloudripper-17.0-16466937, hardware/probe-usb.log): panel console live on samsung,s6e3fc3-p10, USB CDC-ACM gadget works on HS, FDT memory/reserved and DISP_PROBE captured.",
+    "dram_banks": "MEASURED on hardware (probe-usb.log FDT memory): 4 x 2 GiB banks (0x80000000, 0x880000000, 0x900000000, 0x980000000) = 8 GiB total. All fixed-reg reserved-memory nodes lie in the low bank (0x80000000..0x100000000).",
+    "xnu_ram": "MEASURED on hardware (probe-usb.log FDT reserved): high range 0x880000000..0xa00000000 (6 GiB) has no fixed reserved-memory reg inside it; 0x13E000000 (4.97 GiB, 32 MiB multiple) is safe and leaves top 1 GiB free.",
+    "fb": "MEASURED on hardware (probe-usb.log DISP_PROBE): DPP0 RCD_BASEADDR_P0 (0x1C0B0040) = 0xFAC00000, RCD_SRC_WIDTH/IMG_SIZE = 0x09600438 (1080x2400), DSIM0 +0x30 = 0x0960 (2400 lines), window0 failed_writes=0, panel console live on samsung,s6e3fc3-p10.",
+    "usb_dma_range": "MEASURED on hardware (probe-usb.log): abl@f8800000 reg = [0xf8800000, 0x1000000], DWC3 GEVNTADR = 0xf8b6d000 inside abl@f8800000.",
+    "pstore": "MEASURED on hardware (probe-usb.log): ramoops_mem@fd3ff000 reg = [0xfd3ff000, 0x400000], PSTORE saved bytes=32782.",
+    "userdata_mib": "MEASURED via fastboot getvar partition-size:userdata: 0x1b7a615000 bytes = 112550 MiB.",
+    "touch": "DTBO (hardware/kernel-devicetree.dts l. 415-432, 5679-5680) shows FocalTech touchscreen@0 (focaltech,touch_offload_id 0x70313030), NOT Synaptics S3908 as on cheetah. Pins match gs201 layout (irq gpa7-0, reset gpp23-2, tbn_ap2aoc gph1-0)."
+  },
+  "userdata_mib": 112550,
+  "xnu_ram": [
+    "0x880000000",
+    "0x13E000000"
+  ],
+  "wdt_pet": 1,
+  "key_pins": [
+    [
+      1,
+      "0x180E0000",
+      "0x40",
+      5
+    ],
+    [
+      2,
+      "0x180D0000",
+      "0xE0",
+      1
+    ]
+  ],
+  "key_active_low": 1,
+  "tcm_compatible": "focaltech,ts",
+  "tcm_spi": [
+    "0x10D10000",
+    "0x100"
+  ],
+  "tcm_usi_mode": [
+    "0x10C21000",
+    "0x2",
+    "0x7"
+  ],
+  "tcm_clk_mux": [
+    "0x10C00620",
+    4
+  ],
+  "tcm_clk_div": [
+    "0x10C01808",
+    "0x5",
+    "0xF"
+  ],
+  "tcm_spi_pins": [
+    "0x10C40000",
+    "0xFFFF",
+    "0x1333"
+  ],
+  "tcm_misc": [
+    0,
+    1
+  ],
+  "tcm_pin_cs": [
+    "0x10C40000",
+    3
+  ],
+  "tcm_pin_reset": [
+    "0x10C40060",
+    2
+  ],
+  "tcm_pin_irq": [
+    "0x180E0020",
+    0
+  ],
+  "tcm_pin_sel": [
+    "0x11840020",
+    0
+  ],
+  "tcm_note": "FocalTech FT3658 SPI touch on spi@10D10000 (hardware/kernel-devicetree.dts l. 316-440): same gs201 USI0/SPI0, gpp20, gpp23-2 reset, gpa7-0 irq, gph1-0 ap2aoc-spi-sel as cheetah, cs-clock-delay=1 us.",
+  "battery": {
+    "i2c_base": "0x10D60000",
+    "i2c_size": "0x1000",
+    "fg_addr": "0x36",
+    "chg_addr": "0x69",
+    "pmic_addr": "0x66",
+    "pmic_id": "0x3B",
+    "rsense_10uohm": 500,
+    "note": "MAX77759 on hsi2c@10D60000; maxim,rsense-default = 0x1f4 (500 = 5 mOhm) confirmed in panther DTBO l. 2862."
+  }
+}

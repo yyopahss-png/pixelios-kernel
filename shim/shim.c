@@ -557,7 +557,7 @@ static void usb_gadget_start(uintptr_t dtb)
 	/* style-allow: assert dtb is validated by fdt_* first, refusals are logged */
 	static struct fdt_memmap mm;	/* ~2 KiB: keep it off the 32 KiB stack */
 	struct usbpool_avoid avoid[5];
-	uint32_t lo, hi;
+	uint32_t lo = 0, hi = 0;
 	uint64_t pool = 0, initrd_lo = 0, initrd_hi = 0;
 	const char *why = "";
 

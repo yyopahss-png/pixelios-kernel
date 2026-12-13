@@ -45,7 +45,8 @@ def gs201_nodes(board, qemu=False):
         ]))
     if 'tcm_spi' in config:
         keys = ('spi', 'usi_mode', 'clk_mux', 'clk_div', 'spi_pins', 'misc', 'pin_cs', 'pin_reset', 'pin_irq', 'pin_sel')
-        out.append(('sweet-tcm', [('compatible', cstr('synaptics,tcm-spi'))] +
+        compat = config.get('tcm_compatible', 'synaptics,tcm-spi')
+        out.append(('sweet-tcm', [('compatible', cstr(compat))] +
                     [(k.replace('_', '-'), u64(*config['tcm_' + k])) for k in keys]))
     acpm = config.get('acpm') if isinstance(config.get('acpm'), dict) else None
     if acpm and 'pwrkey' in acpm and 'mbox_size' in acpm and acpm.get('layout_verified') == 1:

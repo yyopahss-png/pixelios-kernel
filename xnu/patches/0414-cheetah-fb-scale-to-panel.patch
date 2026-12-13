@@ -55,7 +55,7 @@ diff --git a/iokit/Kernel/arm/SweetFramebuffer.cpp b/iokit/Kernel/arm/SweetFrame
 +	{
 +		int scale = 1;
 +		PE_parse_boot_argn("sweetfb_scale", &scale, sizeof(scale));
-+		if (scale != 0 && fOffX <= 0 && fOffY <= 0 &&
++		if ((scale == 2 || (scale != 0 && fOffX <= 0 && fOffY <= 0)) &&
 +		    sweet_display_scale_init(&fScale, fWidth, fHeight, fLogicalW, fLogicalH)) {
 +			fColMap = IONew(uint16_t, fScale.sw);
 +			fRowMap = IONew(uint16_t, fScale.sh);
@@ -207,7 +207,7 @@ diff --git a/iokit/Kernel/arm/hid/SweetHID.cpp b/iokit/Kernel/arm/hid/SweetHID.c
 +	/* 0181: same decision as AppleCLCD::start (sweetfb_scale, default on; panel larger than the logical screen) */
 +	int scale = 1;
 +	PE_parse_boot_argn("sweetfb_scale", &scale, sizeof(scale));
-+	fScaled = !fNative && scale != 0 && fOffX <= 0 && fOffY <= 0 &&
++	fScaled = !fNative && (scale == 2 || (scale != 0 && fOffX <= 0 && fOffY <= 0)) &&
 +	    sweet_display_scale_init(&fScale, (uint32_t)w, (uint32_t)h, (uint32_t)fLogicalW, (uint32_t)fLogicalH);
  	IOLockUnlock(fLock);
 -	IOLog("SWEET HID: touch panel %dx%d -> logical %dx%d, offset %d,%d\n", w, h, fLogicalW, fLogicalH, fOffX, fOffY);
@@ -263,7 +263,7 @@ new file mode 100644
 +	if (pw == 0 || ph == 0 || lw == 0 || lh == 0 || pw > 0xffff || ph > 0xffff || lw > 0xffff || lh > 0xffff) {
 +		return 0;
 +	}
-+	if (pw < lw || ph < lh || (pw == lw && ph == lh)) {
++	if (pw == lw && ph == lh) {
 +		return 0;
 +	}
 +	/* the smaller ratio: pw/lw <= ph/lh  <=>  pw*lh <= ph*lw */

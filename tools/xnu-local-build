@@ -69,7 +69,10 @@ fi
 
 # ---------------------------------------------------------------- prerequisites
 miss=""
-for t in git curl tar xz make cc clang clang++ perl python3 m4 autoreconf automake awk rsync dpkg apt-get; do command -v $t >/dev/null || miss="$miss $t"; done
+for t in git curl tar xz make cc clang clang++ perl python3 m4 autoreconf automake awk rsync; do command -v $t >/dev/null || miss="$miss $t"; done
+if ! command -v flex >/dev/null || ! command -v bison >/dev/null; then
+	for t in dpkg apt-get; do command -v $t >/dev/null || miss="$miss $t"; done
+fi
 [ -z "$miss" ] || finish ERROR "missing host tools:$miss" "install them with: sudo apt install git curl xz-utils make clang perl python3 m4 autoconf automake gawk rsync"
 
 THEOS=$LB/theos; CCT=$THEOS/toolchain/linux/iphone/bin; SDK=$LB/sdk/MacOSX14.0.sdk
@@ -141,7 +144,7 @@ hdr() { cat >"$1.new"; upd "$1"; }
 # stock clang as the Mach-O cross compiler. The kernel is arm64 (CI: plain arm64, macOS platform, minos 14.0).
 w xnu-clang <<EOF
 #!/bin/bash
-case "\$(basename "\$0")" in *++) drv=clang++; extra=(-fno-use-cxa-atexit) ;; *) drv=clang; extra=() ;; esac
+case "\$(basename "\$0")" in *++) drv=clang++; extra=(-fno-use-cxa-atexit) ;; *) drv=clang; extra=(-Wno-incompatible-pointer-types -Wno-int-conversion -Wno-implicit-function-declaration) ;; esac
 a=()
 for x in "\$@"; do case "\$x" in
 	-enable-trivial-auto-var-init-zero-knowing-it-will-be-removed-from-clang|-fapple-kext-vtable-verify|-Wno-vla-cxx-extension) ;;

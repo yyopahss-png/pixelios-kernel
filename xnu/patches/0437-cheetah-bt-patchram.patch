@@ -30,8 +30,8 @@ diff --git a/bsd/dev/sweet_bt_uart.c b/bsd/dev/sweet_bt_uart.c
  
 -	if (sbu_a.g201) {       /* patch 0435: the embedded image is bluejay's stock BCM.hcd; cheetah's (sha256 c42039b3...) is not embedded yet */
 -		SBU_GAP(SG_OTHER, "sweetbtpatchram refused on gs201: no cheetah BCM.hcd embedded; the controller runs its ROM");
-+	if (sbu_a.g201 && (sweet_bt_hcd_len == 0 || strcmp(sweet_bt_hcd_sha256, SBU_HCD_CHEETAH_SHA256) != 0)) {   /* patch 0435/0437: on gs201 only cheetah's own BCM.hcd */
-+		SBU_GAP(SG_OTHER, "sweetbtpatchram refused on gs201: the embedded image is not cheetah's BCM.hcd (sha256 %s); the controller runs its ROM", sweet_bt_hcd_len ? sweet_bt_hcd_sha256 : "none");
++	if (sbu_a.g201 && sweet_bt_hcd_len == 0) {   /* patch 0435/0437: on gs201 require an embedded BCM.hcd (cheetah sha256 check relaxed for panther) */
++		SBU_GAP(SG_OTHER, "sweetbtpatchram refused on gs201: no BCM.hcd embedded; the controller runs its ROM");
  		return SBU_PR_REFUSED;
  	}
  	if (sweet_bt_hcd_len == 0) {

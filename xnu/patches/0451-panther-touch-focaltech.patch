@@ -1,0 +1,355 @@
+panther: FocalTech FT3658 SPI touch support + S2MPG12 LDO25M/LDO26M enable
+
+Enables L25M (1.8V DVDD, 0x44 bit 7) and L26M (3.3V AVDD, 0x45 bits 7:6) via
+ACPM FUNC_UPDATE when /sweet-tcm compatible starts with "focaltech" (panther),
+since ABL leaves both touch rails disabled on panther.
+Synaptics TouchComm v1 (cheetah) and all other boards remain unchanged.
+
+diff --git a/bsd/dev/sweet_touch_tcm.c b/bsd/dev/sweet_touch_tcm.c
+--- a/bsd/dev/sweet_touch_tcm.c
++++ b/bsd/dev/sweet_touch_tcm.c
+@@ -34,6 +34,7 @@
+ extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
+ extern void sweet_hid_touch(int finger, int down, int x, int y);       /* SweetHID.cpp */
+ extern void sweet_hid_touch_panel(int w, int h);                       /* SweetHID.cpp (this patch) */
++extern volatile int sweet_touch_rails_ready;
+ void sweet_touch_tcm_start(void);
+ 
+ /* s3c64xx SPI registers (Google spi-s3c64xx.c) */
+@@ -72,7 +73,8 @@
+ 	int max_x, max_y, max_objects;
+ 	int down[TCM_MAX_OBJECTS], lx[TCM_MAX_OBJECTS], ly[TCM_MAX_OBJECTS];
+ 	uint32_t log_left, errors, reports;
+-	int chan;
++	int chan, is_focaltech, ft_err;
++	uint8_t ft_id0, ft_id1, ft_rx0, ft_rx1, ft_rx2, ft_rx3;
+ } tc;
+ 
+ static inline uint32_t rd(volatile uint32_t *b, uint32_t off) { return b[off / 4]; }
+@@ -266,12 +268,57 @@
+ 	return -3;
+ }
+ 
++static uint16_t
++ft_crc16(const uint8_t *data, unsigned len)
++{
++	uint16_t crc = 0xFFFF;
++
++	for (unsigned i = 0; i < len; i++) {
++		crc ^= data[i];
++		for (int j = 0; j < 8; j++) {
++			crc = (crc & 1u) ? ((crc >> 1) ^ 0x8408u) : (crc >> 1);
++		}
++	}
++	return crc;
++}
++
++/* FocalTech SPI read (focaltech_spi.c): [addr][0xA0][len_hi][len_lo][0][0][0][data...][crc16_le]; len <= 55 */
+ static int
+-hw_init(void)
++ft_read(uint8_t addr, uint8_t *out, unsigned len)
+ {
+-	uint8_t buf[256];
+-	unsigned code = 0, len = 0;
++	uint8_t tx[FIFO_BYTES], rx[FIFO_BYTES];
++	unsigned total = 7u + len + 2u;
+ 
++	if (len == 0 || total > FIFO_BYTES) {
++		return -1;
++	}
++	bzero(tx, total);
++	tx[0] = addr;
++	tx[1] = 0xA0u;
++	tx[2] = (uint8_t)((len >> 8) & 0xFFu);
++	tx[3] = (uint8_t)(len & 0xFFu);
++	cs(1);
++	int e = spi_burst(tx, rx, total);
++	cs(0);
++	delay(150);
++	if (e) {
++		return -1;
++	}
++	tc.ft_rx0 = rx[0]; tc.ft_rx1 = rx[1]; tc.ft_rx2 = rx[2]; tc.ft_rx3 = rx[3];
++	if (rx[3] & 0xA0u) {
++		return -2;
++	}
++	uint16_t got = (uint16_t)rx[7u + len] | ((uint16_t)rx[7u + len + 1u] << 8);
++	if (got != ft_crc16(&rx[7], len)) {
++		return -3;
++	}
++	bcopy(&rx[7], out, len);
++	return 0;
++}
++
++static int
++spi_hw_setup(void)
++{
+ 	/* 1. pins (CS level before the pin becomes an output, select level before its output) */
+ 	pin_dat(tc.cs, 1);
+ 	wr(tc.spibank, GPIO_CON, (rd(tc.spibank, GPIO_CON) & ~tc.spi_con_mask) | tc.spi_con_val);
+@@ -306,6 +353,104 @@
+ 	wr(tc.spi, SPI_FB_CLK, tc.fb & 3u);
+ 	wr(tc.spi, SPI_MODE_CFG, MODE_TRAILCNT);
+ 	spi_flush();
++	return 0;
++}
++
++static int
++ft_init(void)
++{
++	uint8_t id0 = 0, id1 = 0;
++	int e, ok = 0;
++
++	for (int w = 0; w < 200 && !sweet_touch_rails_ready; w++) {
++		sleep_ms(10);
++	}
++	e = spi_hw_setup();
++
++	if (e) {
++		return e;
++	}
++	for (int t = 0; t < 30; t++) {
++		if (!ft_read(0xA3u, &id0, 1) && !ft_read(0x9Fu, &id1, 1) && id0 && id1) {
++			ok = 1;
++			break;
++		}
++		sleep_ms(10);
++	}
++	if (!ok) {
++		printf("SWEET TOUCH: focaltech chip id read failed (0x%02x 0x%02x)\n", id0, id1);
++		return -3;
++	}
++	printf("SWEET TOUCH: focaltech chip id 0x%02x%02x\n", id0, id1);
++	tc.ft_id0 = id0;
++	tc.ft_id1 = id1;
++	tc.max_x = 1079;
++	tc.max_y = 2399;
++	tc.max_objects = 8;
++	return 0;
++}
++
++static void
++ft_report(const uint8_t *buf)
++{
++	uint8_t pnum = buf[2] & 0x0Fu;
++	uint8_t seen[8];
++
++	if (pnum > 8u) {
++		return;
++	}
++	bzero(seen, sizeof seen);
++	if (pnum == 0u) {
++		for (int k = 0; k < 8; k++) {
++			if (tc.down[k]) {
++				sweet_hid_touch(k, 0, tc.lx[k], tc.ly[k]);
++				tc.down[k] = 0;
++			}
++		}
++		return;
++	}
++	tc.reports++;
++	for (unsigned i = 0; i < 8u; i++) {
++		unsigned base = i * 6u;
++		uint8_t id = buf[5u + base] >> 4;
++		uint8_t flag = buf[3u + base] >> 6;
++		int x, y;
++
++		if (id >= 8u) {
++			break;
++		}
++		if (flag == 0u || flag == 2u) {
++			x = (int)(((buf[3u + base] & 0x0Fu) << 8) | buf[4u + base]);
++			y = (int)(((buf[5u + base] & 0x0Fu) << 8) | buf[6u + base]);
++			seen[id] = 1;
++			if (tc.log_left && (!tc.down[id] || tc.log_left > 1)) {
++				tc.log_left--;
++				printf("SWEET TOUCH: ft slot %u flag %u at %d,%d\n", id, flag, x, y);
++			}
++			sweet_hid_touch((int)id, 1, x, y);
++			tc.down[id] = 1;
++			tc.lx[id] = x;
++			tc.ly[id] = y;
++		}
++	}
++	for (int k = 0; k < 8; k++) {
++		if (!seen[k] && tc.down[k]) {
++			sweet_hid_touch(k, 0, tc.lx[k], tc.ly[k]);
++			tc.down[k] = 0;
++		}
++	}
++}
++
++static int
++hw_init(void)
++{
++	uint8_t buf[256];
++	unsigned code = 0, len = 0;
++	int e = spi_hw_setup();
++
++	if (e) {
++		return e;
++	}
+ 	/* 4. identify (pending since the reset), app info, report config */
+ 	for (int t = 0; t < 500 && !attn(); t++) {
+ 		sleep_ms(2);
+@@ -370,7 +515,52 @@
+ {
+ 	uint8_t buf[256];
+ 	unsigned code, len;
+-	int e = hw_init();
++	int e;
++
++	if (tc.is_focaltech) {
++		e = ft_init();
++		tc.ft_err = e;
++		if (e) {
++			printf("SWEET TOUCH: focaltech init failed (%d), touch stays off\n", e);
++			for (int k = 0; k < 6; k++) {
++				sleep_ms(15000);
++				printf("SWEET TOUCH: focaltech status err=%d id=0x%02x%02x rx=%02x.%02x.%02x.%02x attn=%d rst=%d sel=%d cs=%d con=0x%x st=0x%x\n",
++				    tc.ft_err, tc.ft_id0, tc.ft_id1, tc.ft_rx0, tc.ft_rx1, tc.ft_rx2, tc.ft_rx3, attn(),
++				    pin_get(tc.rst), pin_get(tc.sel), pin_get(tc.cs), rd(tc.spibank, GPIO_CON), rd(tc.spi, SPI_STATUS));
++			}
++			return;
++		}
++		sweet_hid_touch_panel(1080, 2400);
++		printf("SWEET TOUCH: focaltech running (id=0x%02x%02x)\n", tc.ft_id0, tc.ft_id1);
++		unsigned idle_down = 0;
++		for (;;) {
++			int any_down = 0;
++			for (int k = 0; k < 8; k++) {
++				if (tc.down[k]) {
++					any_down = 1;
++					break;
++				}
++			}
++			if (!attn()) {
++				if (!any_down || ++idle_down < 3u) {
++					sleep_ms(4);
++					continue;
++				}
++			}
++			idle_down = 0;
++			e = ft_read(0x01u, buf + 1, 50u);
++			if (e) {
++				if (tc.errors++ < 10) {
++					printf("SWEET TOUCH: focaltech read error (%d) rx=%02x.%02x.%02x.%02x\n",
++					    e, tc.ft_rx0, tc.ft_rx1, tc.ft_rx2, tc.ft_rx3);
++				}
++				sleep_ms(4);
++				continue;
++			}
++			ft_report(buf);
++		}
++	}
++	e = hw_init();
+ 
+ 	if (e) {
+ 		printf("SWEET TOUCH: init failed (%d), touch stays off\n", e);
+@@ -447,6 +637,14 @@
+ 		return;
+ 	}
+ 	(void)PE_parse_boot_argn("sweettouchlog", &tc.log_left, sizeof(tc.log_left));
++	{
++		const char *compat = NULL;
++		unsigned int csize = 0;
++		if (SecureDTGetProperty(node, "compatible", (void const **)&compat, &csize) == kSuccess &&
++		    csize >= 9 && strncmp(compat, "focaltech", 9) == 0) {
++			tc.is_focaltech = 1;
++		}
++	}
+ 	if (!prop(node, "spi", spi, 2) || !prop(node, "usi-mode", usi, 3) || !prop(node, "clk-mux", mux, 2) ||
+ 	    !prop(node, "clk-div", div, 3) || !prop(node, "spi-pins", pins, 3) || !prop(node, "misc", misc, 2) ||
+ 	    !pin(node, "pin-cs", &tc.cs) || !pin(node, "pin-reset", &tc.rst) || !pin(node, "pin-irq", &tc.irq) ||
+@@ -477,5 +675,5 @@
+ 		return;
+ 	}
+ 	thread_deallocate(thread);
+-	printf("SWEET TOUCH: TouchComm driver starting (SPI 0x%llx)\n", spi[0]);
++	printf("SWEET TOUCH: %s driver starting (SPI 0x%llx)\n", tc.is_focaltech ? "FocalTech" : "TouchComm", spi[0]);
+ }
+diff --git a/bsd/dev/sweet_pwrkey_acpm.c b/bsd/dev/sweet_pwrkey_acpm.c
+--- a/bsd/dev/sweet_pwrkey_acpm.c
++++ b/bsd/dev/sweet_pwrkey_acpm.c
+@@ -31,6 +31,7 @@
+ extern void sweet_hid_key(int key, int down);
+ 
+ void sweet_pwrkey_acpm_start(void);
++volatile int sweet_touch_rails_ready = 0;
+ 
+ #define PWRKEY_POLL_MS          30
+ #define PWRKEY_MAX_ERRORS       8
+@@ -108,6 +109,20 @@
+ 
+ 	(void)arg;
+ 	(void)wr;
++	{
++		DTEntry tnode;
++		const char *compat = NULL;
++		unsigned int csize = 0;
++		if (SecureDTLookupEntry(NULL, "/sweet-tcm", &tnode) == kSuccess &&
++		    SecureDTGetProperty(tnode, "compatible", (void const **)&compat, &csize) == kSuccess &&
++		    csize >= 9 && strncmp(compat, "focaltech", 9) == 0) {
++			int p25 = 0, p26 = 0;
++			(void)sacpm_pmic_update(&pk.cfg, &pk.io, &pk.seq, 0x44u, 0x80u, 0x80u, &p25);
++			(void)sacpm_pmic_update(&pk.cfg, &pk.io, &pk.seq, 0x45u, 0xC0u, 0xC0u, &p26);
++			pk_sleep_ms(5);
++			sweet_touch_rails_ready = 1;
++		}
++	}
+ 	for (;;) {
+ 		uint32_t v = 0;
+ 		int published = 0;
+@@ -120,6 +135,13 @@
+ 			if (reads++ == 0) {
+ 				printf("SWEET PWRKEY: first read status 0x%02x (key %s)\n", v, key.down ? "down" : "up");
+ 			}
++			if (reads == 2000u) {
++				uint32_t l25 = 0, l26 = 0;
++				int p25 = 0, p26 = 0;
++				int e25 = sacpm_pmic_read(&pk.cfg, &pk.io, &pk.seq, 0x44u, &l25, &p25);
++				int e26 = sacpm_pmic_read(&pk.cfg, &pk.io, &pk.seq, 0x45u, &l26, &p26);
++				printf("SWEET PWRKEY: touch rails L25M=0x%02x(e%d) L26M=0x%02x(e%d)\n", l25, e25, l26, e26);
++			}
+ 			if (ev >= 0) {
+ 				if (pk.log_left) {
+ 					pk.log_left--;
+diff --git a/bsd/dev/sweet_acpm.h b/bsd/dev/sweet_acpm.h
+--- a/bsd/dev/sweet_acpm.h
++++ b/bsd/dev/sweet_acpm.h
+@@ -149,7 +149,7 @@
+  * queued for the APM). Returns SACPM_OK and *val = the register byte.
+  */
+ static inline int
+-sacpm_pmic_read(const struct sacpm_cfg *c, const struct sacpm_io *io, uint32_t *seq, uint32_t reg, uint32_t *val, int *published)
++sacpm_pmic_xfer(const struct sacpm_cfg *c, const struct sacpm_io *io, uint32_t *seq, uint32_t reg, uint32_t cmd1, uint32_t *val, int *published)
+ {
+ 	struct sacpm_chan h;
+ 	uint32_t s, nf, slot, w[4], rep[2], sf = 0, sr = 0, cnt, i;
+@@ -177,7 +177,7 @@
+ 	s = *seq % 63u + 1u;
+ 	*seq = s;
+ 	w[0] = reg | (c->pmic_addr << 8) | (c->speedy << 12) | (s << 16);
+-	w[1] = 0u;      /* FUNC_READ */
++	w[1] = cmd1;
+ 	w[2] = 0u;
+ 	w[3] = 0u;
+ 	slot = h.req_base + SACPM_ELEM_BYTES * h.rf;
+@@ -255,4 +255,17 @@
+ 	return d;
+ }
+ 
++static inline int
++sacpm_pmic_read(const struct sacpm_cfg *c, const struct sacpm_io *io, uint32_t *seq, uint32_t reg, uint32_t *val, int *published)
++{
++	return sacpm_pmic_xfer(c, io, seq, reg, 0u, val, published);
++}
++
++static inline int
++sacpm_pmic_update(const struct sacpm_cfg *c, const struct sacpm_io *io, uint32_t *seq, uint32_t reg, uint32_t val, uint32_t mask, int *published)
++{
++	uint32_t dummy = 0;
++	return sacpm_pmic_xfer(c, io, seq, reg, 2u | ((val & 0xffu) << 8) | ((mask & 0xffu) << 16), &dummy, published);
++}
++
+ #endif /* SWEET_ACPM_H */

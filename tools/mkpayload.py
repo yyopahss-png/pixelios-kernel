@@ -286,8 +286,8 @@ def build(kernel_path, adt_path, cmdline, ramdisk_path=None, board='sweet', wlan
 
     gpufw = None
     if gpufw_path:
-        if board != 'cheetah':
-            raise SystemExit('mkpayload: --gpufw is gs201 (cheetah) only')
+        if boards._DEVICES[board][2]['soc'] != 'google/gs201':
+            raise SystemExit('mkpayload: --gpufw is gs201 only')
         image = open(gpufw_path, 'rb').read()
         try:
             gpufw_check(image)
@@ -333,8 +333,8 @@ if __name__ == '__main__':
     ap.add_argument('--ramdisk', help='root image for md0 (boot with rd=md0)')
     ap.add_argument('--wlanfw', help='BCM4389 firmware container (tools/pack_wlanfw.py) -> /chosen/memory-map WLANFW')
     ap.add_argument('--wlancred', help='credential blob (tools/mkwlancred.py) -> /chosen/memory-map WLANCRED')
-    ap.add_argument('--gpufw', help='gs201 Mali CSF firmware (vendor mali_csffw-*.bin) -> /chosen/memory-map GPUFW (cheetah only)')
-    ap.add_argument('--board', choices=('sweet', 'bluejay', 'cheetah'), default='sweet')
+    ap.add_argument('--gpufw', help='gs201 Mali CSF firmware (vendor mali_csffw-*.bin) -> /chosen/memory-map GPUFW (gs201 only)')
+    ap.add_argument('--board', choices=('sweet', 'bluejay', 'cheetah', 'panther'), default='sweet')
     a = ap.parse_args()
     blob, info = build(a.kernel, a.adt, a.cmdline, a.ramdisk, a.board, a.wlanfw, a.wlancred, gpufw_path=a.gpufw)
     open(a.out, 'wb').write(blob)

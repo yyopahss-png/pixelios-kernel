@@ -61,9 +61,9 @@ diff --git a/iokit/Kernel/arm/SweetBacklight.cpp b/iokit/Kernel/arm/SweetBacklig
 +		}
 +		sweet_dsim = (volatile uint32_t *)va;
 +		uint32_t idw = sweet_dsim[SWEET_DSIM_ID_WORD];
-+		if ((idw & 0xFFFFu) != 0x0C30u) {
++		if ((idw & 0xFFFFu) != 0x0C30u && (idw & 0xFFFFu) != 0x0960u) {
 +			sweet_bl_fail = 3;
-+			IOLog("SWEET BL GAP: DSIM0 +0x30 reads %#x, not the 3120-line link of the ABL: no packet sent, panel brightness off\n", idw);
++			IOLog("SWEET BL GAP: DSIM0 +0x30 reads %#x, not a 3120/2400-line ABL link: no packet sent, panel brightness off\n", idw);
 +			return -1;
 +		}
 +	}

@@ -112,14 +112,15 @@ Output: `~/pixelios-artifacts/out/panther-userdata.img` and `panther-userdata.im
 
 - **Required even with `--no-wifi`:**
   - `device/google/panther/hardware/firmware/mali_csffw-legacy-r56p0.bin` (Mali-G710 CSF firmware)
-- **Required only if building WITHOUT `--no-wifi`:**
-  - `fw_bcmdhd.bin`, `bcmdhd.cal`, `bcmdhd_clm.blob` packed into a container via `tools/pack_wlanfw.py`, plus `.env` Wi-Fi credentials.
+- **Required only if building WITH Wi-Fi (without `--no-wifi`):**
+  - `fw_bcmdhd.bin`, `bcmdhd.cal`, `bcmdhd_clm.blob` in `device/google/panther/hardware/firmware/` (`tools/panther-standard-image` strips `#` comments from `bcmdhd.cal` and packs the `WLANFWB1` container automatically via `tools/pack_wlanfw.py`).
+  - `.env` in `pixelios-kernel/` (`cp env.example .env` and fill `PIXOS_WIFI_SSID`, `PIXOS_WIFI_PSK`, `PIXOS_WIFI_SECURITY`).
 
 ```bash
 cd ~/pixos-panther/pixelios-kernel
 mkdir -p device/google/panther/hardware/firmware
 adb pull /vendor/firmware/mali_csffw-legacy-r56p0.bin device/google/panther/hardware/firmware/
-# Optional (for Wi-Fi builds; pack into WLANFW container with tools/pack_wlanfw.py):
+# Optional (for Wi-Fi builds):
 adb pull /vendor/firmware/fw_bcmdhd.bin device/google/panther/hardware/firmware/
 adb pull /vendor/firmware/bcmdhd.cal device/google/panther/hardware/firmware/
 adb pull /vendor/firmware/bcmdhd_clm.blob device/google/panther/hardware/firmware/
@@ -134,6 +135,9 @@ adb pull /vendor/firmware/bcmdhd_clm.blob device/google/panther/hardware/firmwar
 ```bash
 cd ~/pixos-panther/pixelios-kernel
 tools/panther-standard-image --out ~/pixelios-artifacts/out/panther-std --no-wifi
+# Or include Wi-Fi (after configuring .env and pulling the 3 Wi-Fi firmware files above):
+# tools/panther-standard-image --out ~/pixelios-artifacts/out/panther-std
+# Pass --no-usb to drop the USB CDC-ACM gadget from the shim (default gadget build also boots cleanly without a PC).
 ```
 > **Note for 16 GiB RAM systems:** `tools/heavy-job` requires 12 GiB free memory by default (`4 GiB build + 8 GiB reserve`). If the build waits on the memory gate, run with:
 > ```bash

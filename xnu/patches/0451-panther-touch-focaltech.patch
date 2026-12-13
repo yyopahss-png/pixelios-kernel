@@ -87,7 +87,7 @@ diff --git a/bsd/dev/sweet_touch_tcm.c b/bsd/dev/sweet_touch_tcm.c
  	/* 1. pins (CS level before the pin becomes an output, select level before its output) */
  	pin_dat(tc.cs, 1);
  	wr(tc.spibank, GPIO_CON, (rd(tc.spibank, GPIO_CON) & ~tc.spi_con_mask) | tc.spi_con_val);
-@@ -306,6 +353,104 @@
+@@ -306,6 +353,99 @@
  	wr(tc.spi, SPI_FB_CLK, tc.fb & 3u);
  	wr(tc.spi, SPI_MODE_CFG, MODE_TRAILCNT);
  	spi_flush();
@@ -139,13 +139,7 @@ diff --git a/bsd/dev/sweet_touch_tcm.c b/bsd/dev/sweet_touch_tcm.c
 +	}
 +	bzero(seen, sizeof seen);
 +	if (pnum == 0u) {
-+		for (int k = 0; k < 8; k++) {
-+			if (tc.down[k]) {
-+				sweet_hid_touch(k, 0, tc.lx[k], tc.ly[k]);
-+				tc.down[k] = 0;
-+			}
-+		}
-+		return;
++		goto release;
 +	}
 +	tc.reports++;
 +	for (unsigned i = 0; i < 8u; i++) {
@@ -171,6 +165,7 @@ diff --git a/bsd/dev/sweet_touch_tcm.c b/bsd/dev/sweet_touch_tcm.c
 +			tc.ly[id] = y;
 +		}
 +	}
++release:
 +	for (int k = 0; k < 8; k++) {
 +		if (!seen[k] && tc.down[k]) {
 +			sweet_hid_touch(k, 0, tc.lx[k], tc.ly[k]);
@@ -192,7 +187,7 @@ diff --git a/bsd/dev/sweet_touch_tcm.c b/bsd/dev/sweet_touch_tcm.c
  	/* 4. identify (pending since the reset), app info, report config */
  	for (int t = 0; t < 500 && !attn(); t++) {
  		sleep_ms(2);
-@@ -370,7 +515,52 @@
+@@ -370,7 +510,52 @@
  {
  	uint8_t buf[256];
  	unsigned code, len;
@@ -246,7 +241,7 @@ diff --git a/bsd/dev/sweet_touch_tcm.c b/bsd/dev/sweet_touch_tcm.c
  
  	if (e) {
  		printf("SWEET TOUCH: init failed (%d), touch stays off\n", e);
-@@ -447,6 +637,14 @@
+@@ -447,6 +632,14 @@
  		return;
  	}
  	(void)PE_parse_boot_argn("sweettouchlog", &tc.log_left, sizeof(tc.log_left));
@@ -261,7 +256,7 @@ diff --git a/bsd/dev/sweet_touch_tcm.c b/bsd/dev/sweet_touch_tcm.c
  	if (!prop(node, "spi", spi, 2) || !prop(node, "usi-mode", usi, 3) || !prop(node, "clk-mux", mux, 2) ||
  	    !prop(node, "clk-div", div, 3) || !prop(node, "spi-pins", pins, 3) || !prop(node, "misc", misc, 2) ||
  	    !pin(node, "pin-cs", &tc.cs) || !pin(node, "pin-reset", &tc.rst) || !pin(node, "pin-irq", &tc.irq) ||
-@@ -477,5 +675,5 @@
+@@ -477,5 +670,5 @@
  		return;
  	}
  	thread_deallocate(thread);

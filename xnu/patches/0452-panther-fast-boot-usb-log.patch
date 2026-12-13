@@ -1,0 +1,79 @@
+panther: non-blocking early USB log flush when no host is reading
+
+When booting without tools/usb-log.py attached, sg_flush() in
+osfmk/arm64/sweet_early.c previously spun 4,000,000 MMIO reads per call
+and returned without clearing sg_len, overflowing sg_line[SG_LINE_MAX]
+and stalling early boot for minutes once the buffer reached 240 bytes.
+
+Always reset sg_len when dropping an early USB log line, record sg_stalled
+on the first timeout so subsequent lines only poll GEVNTCOUNT once, and
+bail out cleanly if EP1IN stays busy.
+
+diff --git a/osfmk/arm64/sweet_early.c b/osfmk/arm64/sweet_early.c
+--- a/osfmk/arm64/sweet_early.c
++++ b/osfmk/arm64/sweet_early.c
+@@ -62,6 +62,7 @@
+ static char sg_line[SG_LINE_MAX];
+ static unsigned int sg_len;
+ static unsigned int sg_trb;   /* rotating TRB ring slot, like shim/usbgadget.c */
+ static unsigned int sg_inflight;
++static int sg_stalled;
+ 
+ static uint32_t
+@@ -96,34 +97,41 @@
+ 	volatile uint8_t *d;
+-	unsigned int n = sg_len, spins, i;
++	unsigned int n = sg_len, limit = sg_stalled ? 1u : 4000000u, spins, i;
+ 
+ 	if (n == 0 || (sg_rd(SG_GSNPSID) >> 16) != 0x3331u) {
++		sg_len = 0;
+ 		return;
+ 	}
+ 	pool = (uintptr_t)sg_rd(SG_GEVNTADRHI);
+ 	pool = (pool << 32) | (uintptr_t)sg_rd(SG_GEVNTADRLO);
+ 	if (pool == 0 || (pool & 0xfffu) != 0) {
++		sg_len = 0;
+ 		return;
+ 	}
+ 	/* Retire the previous transfer first: the host posts an event when it has
+ 	 * read the data. Overwriting the buffer/TRB while a transfer is still
+-	 * pending wedges the endpoint for the rest of the boot. */
++	 * pending wedges the endpoint for the rest of the boot. Once timed out,
++	 * check GEVNTCOUNT once per line instead of re-spinning millions of reads. */
+ 	if (sg_inflight) {
+-		for (spins = 0; spins < 4000000u; spins++) {
++		for (spins = 0; spins < limit; spins++) {
+ 			uint32_t ev = sg_rd(SG_GEVNTCOUNT) & 0xffffu;
+ 
+ 			if (ev) {
+ 				sg_wr(SG_GEVNTCOUNT, ev);
+ 				sg_inflight = 0;
++				sg_stalled = 0;
+ 				break;
+ 			}
+ 		}
+ 		if (sg_inflight) {
+-			return;   /* host is not consuming: drop, never wedge */
++			goto stall;   /* host is not consuming: drop, never wedge */
+ 		}
+ 	}
+-	for (spins = 0; spins < 2000000u &&
++	for (spins = 0; spins < limit &&
+ 	    (sg_rd(SG_DEPCMD(SG_EP1IN)) & (1u << 10)) != 0; spins++) {
+ 		;
+ 	}
++	if ((sg_rd(SG_DEPCMD(SG_EP1IN)) & (1u << 10)) != 0) {
++		goto stall;
++	}
+ 	dp = (sg_pool_va_tag ? sg_pool_va_tag + (pool - SG_POOL_BLOCK) : pool) + SG_DATA_OFF;
+ 	d = (volatile uint8_t *)dp;
+@@ -145,4 +153,8 @@
+ 	sg_inflight = 1;
+ 	sg_trb++;
+ 	sg_len = 0;
++	return;
++stall:
++	sg_stalled = 1;
++	sg_len = 0;
+ }
+ 

@@ -1,7 +1,7 @@
 #!/bin/bash
 # panther (Pixel 7) STANDARD boot image in one command (adapted from tools/cheetah-standard-image).
 #
-#   tools/panther-standard-image --out DIR [--wdt SECONDS] [--extra "TOKENS"] [--no-wifi] [--overlay OVERLAY.bin] [--kernel KERNEL] [--allow-no-product]
+#   tools/panther-standard-image --out DIR [--wdt SECONDS] [--extra "TOKENS"] [--no-wifi] [--no-usb] [--overlay OVERLAY.bin] [--kernel KERNEL] [--allow-no-product]
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 REPO=$PWD
@@ -10,15 +10,18 @@ FW_DIR=$REPO/device/google/panther/hardware/firmware
 BCM_HCD=${BCM_HCD:-}
 GPUFW=${GPUFW:-$FW_DIR/mali_csffw-legacy-r56p0.bin}
 WLANFW=${WLANFW:-$FW_DIR/fw_bcmdhd.bin}
+WLAN_NVRAM=${WLAN_NVRAM:-$FW_DIR/bcmdhd.cal}
+WLAN_CLM=${WLAN_CLM:-$FW_DIR/bcmdhd_clm.blob}
 ARGS_FILE=$REPO/device/google/panther/standard/boot-args.txt
-DVFS="MIF:3172000,G3DL2:470000,G3D:400000,CPUCL1:1836000,CPUCL2:2048000"
-out="" wdt="" extra="" wifi=1 overlay="" kernel="" envadd="" panel_log=0 allow_no_product=0
+DVFS="MIF:3172000,G3DL2:470000,G3D:400000,CPUCL0:1197000,CPUCL1:1836000,CPUCL2:2048000"
+out="" wdt="" extra="" wifi=1 usb_gadget=1 overlay="" kernel="" envadd="" panel_log=0 allow_no_product=0
 fail() { echo "RESULT: FAIL panther-standard-image: $*"; exit 1; }
 while [ $# -gt 0 ]; do case "$1" in
 	--out) out=${2:-}; shift ;;
 	--wdt) wdt=${2:-}; shift ;;
 	--extra) extra=${2:-}; shift ;;
 	--no-wifi) wifi=0 ;;
+	--no-usb) usb_gadget=0 ;;
 	--overlay) overlay=${2:-}; shift ;;
 	--kernel) kernel=${2:-}; shift ;;
 	--sweetenv-add) envadd=${2:-}; shift ;;
@@ -71,14 +74,33 @@ blob_rm() {
 	blob=""
 }
 trap 'rm -rf "$d"; blob_rm' EXIT
-adt_args=(--board panther "$d/panther.adt")
-[ "$allow_no_product" = 1 ] && adt_args=(--board panther --allow-no-product "$d/panther.adt")
+adt_args=(--board panther)
+[ "$allow_no_product" = 0 ] || adt_args+=(--allow-no-product)
+adt_args+=("$d/panther.adt")
 python3 -I tools/mkadt.py "${adt_args[@]}" >/dev/null 2>&1 || fail "mkadt --board panther"
 mkp=(python3 tools/mkpayload.py "$kernel" "$d/panther.adt" "$d/xnu.payload" --board panther --gpufw "$GPUFW" --cmdline "$cmdline")
 [ -z "$overlay" ] || mkp+=(--ramdisk "$overlay")
 if [ "$wifi" = 1 ]; then
 	[ -f "$WLANFW" ] || fail "missing $WLANFW"
-	[ -f "$REPO/.env" ] || fail "no .env with the Wi-Fi credentials (or pass --no-wifi)"
+	[ -f "$REPO/.env" ] || fail "no .env with the Wi-Fi credentials (copy env.example to .env, or pass --no-wifi)"
+	wlanfw_bin=$WLANFW
+	if ! python3 -I - "$WLANFW" <<'PY'
+import sys
+with open(sys.argv[1], 'rb') as f:
+    sys.exit(0 if f.read(8) == b'WLANFWB1' else 1)
+PY
+	then
+		[ -f "$WLAN_NVRAM" ] || fail "missing $WLAN_NVRAM"
+		[ -f "$WLAN_CLM" ] || fail "missing $WLAN_CLM"
+		python3 -I - "$WLAN_NVRAM" "$d/bcmdhd.cal.stripped" <<'PY' || fail "strip $WLAN_NVRAM"
+import sys
+lines = [ln for ln in open(sys.argv[1], 'rb').read().splitlines()
+         if ln.strip() and not ln.lstrip().startswith(b'#')]
+open(sys.argv[2], 'wb').write(b'\n'.join(lines) + b'\n')
+PY
+		python3 -I "$REPO/tools/pack_wlanfw.py" --fw "$WLANFW" --nvram "$d/bcmdhd.cal.stripped" --clm "$WLAN_CLM" "$d/wlanfw.bin" >/dev/null || fail "pack_wlanfw"
+		wlanfw_bin=$d/wlanfw.bin
+	fi
 	python3 -I - "$REPO/.env" "$d/env2" <<'PY' || fail "Wi-Fi credentials incomplete in .env"
 import os, sys
 m = {'PIXOS_WIFI_SSID': 'PIXOS_WIFI2_SSID', 'PIXOS_WIFI_PSK': 'PIXOS_WIFI2_PSK', 'PIXOS_WIFI_SECURITY': 'PIXOS_WIFI2_SECURITY'}
@@ -98,7 +120,7 @@ PY
 	blob=$(cd "$d" && python3 -I "$REPO/tools/mkwlancred.py" --env "$d/env2" --net 2 2>&1 | sed -n 's/^wlancred: //p' | head -1)
 	rm -f "$d/env2"
 	[ -n "$blob" ] && [ -f "$blob" ] || fail "mkwlancred produced no blob"
-	mkp+=(--wlanfw "$WLANFW" --wlancred "$blob")
+	mkp+=(--wlanfw "$wlanfw_bin" --wlancred "$blob")
 fi
 "${mkp[@]}" > "$d/mkp.log" 2>&1 || { tail -3 "$d/mkp.log"; fail "mkpayload"; }
 blob_rm
@@ -107,10 +129,12 @@ blob_rm
 envs=(DVFS201_REQ="$DVFS" XNU_UFS=1)
 if [ "$panel_log" = 1 ]; then :; elif [ -n "${BOOT_LOGO_PNG:-}" ] && [ -f "$BOOT_LOGO_PNG" ]; then envs+=(BOOT_LOGO="$BOOT_LOGO_PNG"); else envs+=(PANEL_QUIET=1); fi
 [ -z "$wdt" ] || envs+=(WDT_ARMED=1)
-pixargs=(build panther --avb --usb-gadget --boot-xnu "$d/xnu.payload" --out "$out")
-[ "$wifi" = 0 ] || pixargs=(build panther --avb --usb-gadget --wlan-hold --boot-xnu "$d/xnu.payload" --out "$out")
+pixargs=(build panther --avb)
+[ "$usb_gadget" = 0 ] || pixargs+=(--usb-gadget)
+[ "$wifi" = 0 ] || pixargs+=(--wlan-hold)
+pixargs+=(--boot-xnu "$d/xnu.payload" --out "$out")
 env "${envs[@]}" tools/pix "${pixargs[@]}" > "$d/pix.log" 2>&1 || { grep -i 'error\|fail' "$d/pix.log" | head -5; fail "tools/pix build"; }
 [ -f "$out/shim-boot-avb.img" ] || fail "no $out/shim-boot-avb.img"
 printf '%s\n' "$cmdline" > "$out/standard-cmdline.txt"
-echo "panther-standard-image: wifi=$wifi wdt=${wdt:-off} overlay=${overlay:-none} kernel_sha=$(sha256sum "$kernel" | cut -c1-12) cmdline_chars=${#cmdline}"
+echo "panther-standard-image: wifi=$wifi usb=$usb_gadget wdt=${wdt:-off} overlay=${overlay:-none} kernel_sha=$(sha256sum "$kernel" | cut -c1-12) cmdline_chars=${#cmdline}"
 echo "RESULT: PASS panther-standard-image $out/shim-boot-avb.img"

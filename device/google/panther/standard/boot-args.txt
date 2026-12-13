@@ -24,7 +24,7 @@ sweetlog_quiet=1
 sweetdev=1
 
 # --- display / GPU (panther 1080x2400: 1:1 centred inside 1125x2436, no scaling artifacts)
-sweetfps=1
+sweetfps=0
 sweetnofbcon=1
 sweetcsf=4
 sweetfb_scale=0

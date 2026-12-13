@@ -1,6 +1,8 @@
-# PixOS: kernel and shim
+# PixOS: kernel and shim (Pixel 7 `panther` fork)
 
-**Apple's XNU kernel and iOS 16 userland on a Google Pixel 6a (Tensor G1), and experimentally on a Pixel 7 Pro (Tensor G2).**
+> **Pixel 7 (`panther`, Tensor G2 / `gs201`)**: this fork adds `panther` bringup (boots iOS 16.7.16 to SpringBoard, `1080x2400` 1:1 display, volume/power keys, and **FocalTech FT3658** SPI touchscreen with `LDO25M`/`LDO26M` ACPM enable). See **[device/google/panther/README.md](device/google/panther/README.md)** for status and build steps.
+
+**Apple's XNU kernel and iOS 16 userland on a Google Pixel 6a (Tensor G1), and experimentally on a Pixel 7 Pro / Pixel 7 (Tensor G2).**
 
 [![xnu build](https://github.com/PixOS-Project/pixelios-kernel/actions/workflows/xnu.yml/badge.svg)](https://github.com/PixOS-Project/pixelios-kernel/actions/workflows/xnu.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)

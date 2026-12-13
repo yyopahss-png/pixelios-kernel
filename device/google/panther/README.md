@@ -18,38 +18,42 @@ Experimental PixOS (XNU + iOS 16.7.16) bringup for Google Pixel 7 (`panther`), b
 
 ---
 
-## 1. Host Prerequisites
+## 1. Host Prerequisites & Clone
 
 ### Arch / CachyOS
 ```bash
 sudo pacman -S --needed \
   aarch64-linux-gnu-gcc aarch64-linux-gnu-binutils android-tools \
   git curl wget xz tar gzip cpio rsync perl python python-lz4 \
-  m4 autoconf automake gawk flex bison patch make clang lld \
-  cmake fuse3 qemu-system-aarch64 fakeroot unzip
+  m4 autoconf automake gawk flex bison patch make gcc clang lld \
+  cmake fuse3 bzip2 zlib kmod dpkg qemu-system-aarch64 fakeroot unzip
 ```
-- Install **`hfsprogs`** from AUR (provides `mkfs.hfsplus` and `fsck.hfsplus`), e.g.:
+- Install **`hfsprogs`** from AUR (`mkfs.hfsplus` / `fsck.hfsplus`):
   ```bash
   yay -S hfsprogs
   ```
-- Install **`ipsw`** (Blacktop's `ipsw` CLI, used to unpack `DeviceTree.d22ap.im4p`) into `~/.local/bin/ipsw`.
+- Install **`ipsw`** from [blacktop/ipsw releases](https://github.com/blacktop/ipsw/releases) (needed to extract `DeviceTree.d22ap.im4p`), e.g. into `~/.local/bin/ipsw`.
 
 ### Debian / Ubuntu
 ```bash
 sudo apt update && sudo apt install -y \
   gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu adb fastboot \
   git curl xz-utils tar gzip cpio rsync perl python3 python3-lz4 \
-  m4 autoconf automake gawk flex bison patch make clang lld \
-  cmake libfuse3-dev zlib1g-dev libbz2-dev qemu-system-arm \
+  m4 autoconf automake gawk flex bison patch make g++ clang lld \
+  cmake libfuse3-dev zlib1g-dev libbz2-dev kmod dpkg qemu-system-arm \
   fakeroot unzip hfsprogs
 ```
 
-### Fetch AOSP boot tools (`mkbootimg`, `avbtool`)
-Inside `pixelios-kernel`:
+### Clone repositories and fetch AOSP boot tools
 ```bash
+mkdir -p ~/pixos-panther && cd ~/pixos-panther
+git clone https://github.com/yyopahss-png/pixelios-kernel
+git clone https://github.com/yyopahss-png/pixelios-userland
+
+cd ~/pixos-panther/pixelios-kernel
 tools/fetch-android-tools.sh
 ```
-This downloads pinned `mkbootimg.py` and `avbtool.py` into `tools/third_party/`.
+`tools/fetch-android-tools.sh` downloads pinned `mkbootimg.py` and `avbtool.py` into `tools/third_party/`.
 
 ---
 
@@ -57,9 +61,11 @@ This downloads pinned `mkbootimg.py` and `avbtool.py` into `tools/third_party/`.
 
 Download the official Apple **iOS 16.7.16** restore image (`.ipsw`) for **iPhone X** (`iPhone10,3` or `iPhone10,6`, board `D22AP` / `D221AP`).
 
-Unpack the three APFS `.dmg` volumes and the D22AP device tree into `~/pixelios-artifacts/ipsw-16.7.16/`:
+Unpack the three APFS `.dmg` volumes and the D22AP device tree from inside `~/pixos-panther/pixelios-kernel`:
 ```bash
+cd ~/pixos-panther/pixelios-kernel
 mkdir -p ~/pixelios-artifacts/ipsw-16.7.16 research/ipsw-x
+
 unzip -j /path/to/iPhone_X_16.7.16_*.ipsw \
   087-86698-044.dmg 087-86593-047.dmg 087-86715-047.dmg \
   -d ~/pixelios-artifacts/ipsw-16.7.16/
@@ -77,7 +83,7 @@ ipsw img4 im4p extract \
 
 ## 3. Build `apfs-fuse`
 
-`build-ios-root-rootless.sh` automatically looks for `~/pixelios-artifacts/apfs-src/build/apfs-fuse`:
+`build-ios-root-rootless.sh` automatically checks `~/pixelios-artifacts/apfs-src/build/apfs-fuse`:
 ```bash
 git clone --recursive https://github.com/sgan81/apfs-fuse ~/pixelios-artifacts/apfs-src
 cmake -S ~/pixelios-artifacts/apfs-src -B ~/pixelios-artifacts/apfs-src/build
@@ -88,33 +94,32 @@ cmake --build ~/pixelios-artifacts/apfs-src/build -j"$(nproc)"
 
 ## 4. Build the iOS `userdata` Root Image
 
-Clone the `arch-fsck-fix` branch of `pixelios-userland` (includes the `fsck.hfsplus` fallback for `hfsprogs 540.1-Linux`) and build the 16 GiB HFS+ image without `sudo`:
+Use `~/pixos-panther/pixelios-userland` (branch `arch-fsck-fix`, which includes the `fsck.hfsplus` fallback for `hfsprogs 540.1-Linux`) to build the 16 GiB HFS+ image without `sudo`:
 ```bash
-git clone -b arch-fsck-fix https://github.com/yyopahss-png/pixelios-userland
-cd pixelios-userland
+cd ~/pixos-panther/pixelios-userland
+mkdir -p ~/pixelios-artifacts/out
 tools/build-ios-root-rootless.sh \
   ~/pixelios-artifacts/ipsw-16.7.16 \
   ~/pixelios-artifacts/out/panther-userdata.img
 ```
-Output: `~/pixelios-artifacts/out/panther-userdata.img` and `.sha256`.
+Output: `~/pixelios-artifacts/out/panther-userdata.img` and `panther-userdata.img.sha256`.
 
 ---
 
 ## 5. Extract Vendor Firmware from Pixel 7
 
-`device/google/panther/hardware/firmware/` is gitignored; pull the blobs from your own Pixel 7 running stock Android (or extract them from `/vendor/firmware/` in Google's factory image `vendor.img`):
+`device/google/panther/hardware/firmware/` is gitignored. Pull the firmware from your Pixel 7 running stock Android (with root/debug access), or extract it from `/vendor/firmware/` inside `vendor.img` from Google's official Pixel 7 (`panther`) factory image:
 
 - **Required even with `--no-wifi`:**
   - `device/google/panther/hardware/firmware/mali_csffw-legacy-r56p0.bin` (Mali-G710 CSF firmware)
 - **Required only if building WITHOUT `--no-wifi`:**
-  - `device/google/panther/hardware/firmware/fw_bcmdhd.bin` (and matching `bcmdhd.cal` / `bcmdhd_clm.blob`, plus `.env` Wi-Fi credentials)
+  - `fw_bcmdhd.bin`, `bcmdhd.cal`, `bcmdhd_clm.blob` packed into a container via `tools/pack_wlanfw.py`, plus `.env` Wi-Fi credentials.
 
-Example using `adb` while Android is booted (run from inside `pixelios-kernel`, or extract from `vendor.img`):
 ```bash
-cd /path/to/pixelios-kernel
+cd ~/pixos-panther/pixelios-kernel
 mkdir -p device/google/panther/hardware/firmware
 adb pull /vendor/firmware/mali_csffw-legacy-r56p0.bin device/google/panther/hardware/firmware/
-# Optional (for Wi-Fi builds, packed via tools/pack_wlanfw.py):
+# Optional (for Wi-Fi builds; pack into WLANFW container with tools/pack_wlanfw.py):
 adb pull /vendor/firmware/fw_bcmdhd.bin device/google/panther/hardware/firmware/
 adb pull /vendor/firmware/bcmdhd.cal device/google/panther/hardware/firmware/
 adb pull /vendor/firmware/bcmdhd_clm.blob device/google/panther/hardware/firmware/
@@ -124,10 +129,10 @@ adb pull /vendor/firmware/bcmdhd_clm.blob device/google/panther/hardware/firmwar
 
 ## 6. Build XNU and the Boot Image
 
-**No separate manual XNU build step is needed.** `tools/panther-standard-image` automatically invokes `tools/xnu-local-build --label panther`, which fetches `xnu-8796.141.3`, sets up the local Mach-O cross-toolchain (`clang` + `cctools` + `MacOSX14.0.sdk`) under `~/pixelios-artifacts/localbuild/`, applies `xnu/patches/*`, compiles XNU, packs `panther.adt` + GPU firmware + shim, and outputs `shim-boot-avb.img`.
+**No separate manual XNU build step is needed.** `tools/panther-standard-image` automatically runs `tools/xnu-local-build --label panther`, which fetches `xnu-8796.141.3`, sets up the local Mach-O cross-toolchain (`clang` + `cctools` + `MacOSX14.0.sdk`) under `~/pixelios-artifacts/localbuild/`, applies `xnu/patches/*`, compiles XNU, packs `panther.adt` + GPU firmware + shim, and outputs `shim-boot-avb.img`.
 
 ```bash
-cd pixelios-kernel
+cd ~/pixos-panther/pixelios-kernel
 tools/panther-standard-image --out ~/pixelios-artifacts/out/panther-std --no-wifi
 ```
 > **Note for 16 GiB RAM systems:** `tools/heavy-job` requires 12 GiB free memory by default (`4 GiB build + 8 GiB reserve`). If the build waits on the memory gate, run with:
@@ -148,12 +153,13 @@ tools/panther-standard-image --out ~/pixelios-artifacts/out/panther-std --no-wif
    fastboot flash userdata ~/pixelios-artifacts/out/panther-userdata.img
    fastboot boot ~/pixelios-artifacts/out/panther-std/shim-boot-avb.img
    ```
-   The very first boot creates iOS containers/caches and takes ~1–2 minutes; later boots are faster.
+   The very first boot creates iOS containers/caches (~1–2 minutes); later boots are faster.
+   > **Important:** on every reboot, hold **Vol Down** immediately so the phone enters `fastboot` instead of booting Android / Recovery (Android Recovery can corrupt or wipe the HFS+ `userdata` partition).
 
 ### Capturing the USB Serial Log (if stuck on the Google logo)
 Run `usb-log.py` in a separate terminal **before** (or right after) `fastboot boot`:
 ```bash
-sudo python3 tools/usb-log.py capture --out /tmp/panther-boot.log
+sudo python3 ~/pixos-panther/pixelios-kernel/tools/usb-log.py capture --out /tmp/panther-boot.log
 ```
 (Requires `root` or membership in the `uucp`/`dialout` group to read `/dev/ttyACM0`.)
 
